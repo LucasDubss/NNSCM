@@ -18,15 +18,33 @@ from torch import nn
 DEFAULT_HIDDEN_GRID = [(1,), (2,), (3,), (2, 1), (3, 1), (3, 2), (3, 2, 1)]
 DEFAULT_WD_GRID = [0.0, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2]
 
+ACTIVATIONS = {
+    "tanh": nn.Tanh,
+    "leaky_relu": nn.LeakyReLU,
+    "relu": nn.ReLU,
+    "elu": nn.ELU,
+    "gelu": nn.GELU,
+    "softplus": nn.Softplus,
+    "identity": nn.Identity,
+}
+
 
 class NNSCM(nn.Module):
-    """Feed-forward network with 1-3 small hidden layers and a linear output."""
+    """Feed-forward network with 1-3 small hidden layers and a linear output.
 
-    def __init__(self, n_features, hidden_layers=(2,), activation="tanh", seed=None):
+    ``tanh`` is bounded: once the standardised donor outcomes leave the
+    pre-treatment range (e.g. a trending GDP level), the hidden units
+    saturate and the prediction flattens. Use an unbounded activation
+    (``leaky_relu``, ``elu``, ``gelu``, ``softplus``) or ``linear_skip=True``
+    (a direct linear path from the inputs to the output, added to the network
+    output) when the inputs can trend outside the training range.
+    """
+
+    def __init__(self, n_features, hidden_layers=(2,), activation="tanh",
+                 linear_skip=False, seed=None):
         super().__init__()
-        activations = {"tanh": nn.Tanh, "identity": nn.Identity}
-        if activation not in activations:
-            raise ValueError("activation must be 'tanh' or 'identity'.")
+        if activation not in ACTIVATIONS:
+            raise ValueError(f"activation must be one of {list(ACTIVATIONS)}.")
         if not isinstance(hidden_layers, tuple):
             raise TypeError("hidden_layers must be a tuple, such as (2,) or (3, 2).")
         if not 1 <= len(hidden_layers) <= 3:
@@ -39,13 +57,15 @@ class NNSCM(nn.Module):
 
         layers, d_in = [], n_features
         for d_out in hidden_layers:
-            layers += [nn.Linear(d_in, d_out), activations[activation]()]
+            layers += [nn.Linear(d_in, d_out), ACTIVATIONS[activation]()]
             d_in = d_out
         layers.append(nn.Linear(d_in, 1))
         self.network = nn.Sequential(*layers)
+        self.skip = nn.Linear(n_features, 1) if linear_skip else None
 
     def forward(self, X):
-        return self.network(X)
+        out = self.network(X)
+        return out + self.skip(X) if self.skip is not None else out
 
 
 def set_global_seed(seed: int) -> None:
@@ -63,6 +83,12 @@ class NNSCMModel:
     outcome is the target; AdamW + MSE, full batch; grid search over
     architecture and weight decay scored by RMSE on expanding-window
     time-series splits. Pass single-value grids to skip tuning.
+
+    Parameters
+    ----------
+    activation : one of ``ACTIVATIONS`` (default "tanh").
+    linear_skip : add a linear path from the inputs to the output so the
+        model can extrapolate trends outside the training range.
     """
 
     def __init__(
@@ -70,6 +96,7 @@ class NNSCMModel:
         hidden_layers_grid: Optional[Sequence[tuple]] = None,
         weight_decay_grid: Optional[Sequence[float]] = None,
         activation: str = "tanh",
+        linear_skip: bool = False,
         lr: float = 0.001,
         max_epochs: int = 1000,
         cv_splits: int = 3,
@@ -81,6 +108,7 @@ class NNSCMModel:
         self.hidden_layers_grid = hidden_layers_grid
         self.weight_decay_grid = weight_decay_grid
         self.activation = activation
+        self.linear_skip = linear_skip
         self.lr = lr
         self.max_epochs = max_epochs
         self.cv_splits = cv_splits
@@ -96,6 +124,7 @@ class NNSCMModel:
             module__n_features=n_features,
             module__hidden_layers=(2,),
             module__activation=self.activation,
+            module__linear_skip=self.linear_skip,
             module__seed=self.seed,
             criterion=nn.MSELoss,
             optimizer=torch.optim.AdamW,

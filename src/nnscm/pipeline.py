@@ -42,6 +42,7 @@ class NNSCMPipeline:
         hidden_layers_grid: Optional[Sequence[tuple]] = None,
         weight_decay_grid: Optional[Sequence[float]] = None,
         activation: str = "tanh",
+        linear_skip: bool = False,
         lr: float = 0.001,
         max_epochs: int = 1000,
         cv_splits: int = 3,
@@ -66,6 +67,7 @@ class NNSCMPipeline:
         self.hidden_layers_grid = hidden_layers_grid
         self.weight_decay_grid = weight_decay_grid
         self.activation = activation
+        self.linear_skip = linear_skip
         self.lr = lr
         self.max_epochs = max_epochs
         self.cv_splits = cv_splits
@@ -88,7 +90,6 @@ class NNSCMPipeline:
         df = df.sort_values([unit, time])
         df = df[~df[unit].isin(list(exclude_units))]
 
-        # ---- step 1 --------------------------------------------------------
         if donors is None:
             self.selector_ = DonorSelector(
                 fpca_mode=self.fpca_mode, fpca_variables=self.fpca_variables,
@@ -115,7 +116,6 @@ class NNSCMPipeline:
             self.cluster_scores_ = self.fpca_scores_ = self.clusters_ = None
             self.excluded_donors_ = []
 
-        # ---- step 2 --------------------------------------------------------
         wide = build_outcome_wide(df, unit, time, outcome, treated_unit)
         missing_donors = [d for d in self.selected_donors_ if d not in wide.columns]
         if missing_donors:
@@ -131,7 +131,8 @@ class NNSCMPipeline:
         self.model_ = NNSCMModel(
             hidden_layers_grid=self.hidden_layers_grid,
             weight_decay_grid=self.weight_decay_grid,
-            activation=self.activation, lr=self.lr, max_epochs=self.max_epochs,
+            activation=self.activation, linear_skip=self.linear_skip,
+            lr=self.lr, max_epochs=self.max_epochs,
             cv_splits=self.cv_splits, cv_test_size=self.cv_test_size,
             seed=self.seed, device=self.device, verbose=self.verbose,
         ).fit(X.loc[pre].to_numpy(), y.loc[pre].to_numpy())
@@ -172,6 +173,8 @@ class NNSCMPipeline:
         else:
             lines.append(f"Donors (user-given): {len(self.selected_donors_)}")
         lines += [
+            f"Activation         : {self.activation}"
+            f"{' + linear skip' if self.linear_skip else ''}",
             f"Hidden layers      : {self.best_hidden_layers_}",
             f"Weight decay       : {self.best_weight_decay_}",
             f"CV RMSE            : {self.model_.best_cv_rmse_:.4f}",
