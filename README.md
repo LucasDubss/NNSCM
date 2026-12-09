@@ -1,4 +1,4 @@
-# nnscm
+# NN-SCM: A Neural-Network Synthetic Control Method
 
 Neural-network synthetic control (NN-SCM) with fPCA-based donor selection.
 
